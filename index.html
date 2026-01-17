@@ -1,0 +1,631 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Зеленый Путь — Попутчик</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Exo+2:wght@400;700;900&display=swap');
+
+    :root {
+      --acc: #00ffaa;
+      --bg: #0b1020;
+    }
+    
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: var(--bg);
+      font-family: 'Exo 2', sans-serif;
+      touch-action: none; /* Блокируем зум на мобильных */
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Интерфейс поверх канваса */
+    #ui {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 20px;
+    }
+
+    .hud-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .score-box {
+      font-size: 24px;
+      color: #fff;
+      text-shadow: 0 0 10px var(--acc);
+      font-weight: 900;
+      font-style: italic;
+    }
+    
+    .eco-bar-wrap {
+      width: 200px;
+      height: 10px;
+      background: rgba(255,255,255,0.1);
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid rgba(255,255,255,0.2);
+    }
+    .eco-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #00ffaa, #00ccff);
+      box-shadow: 0 0 15px #00ffaa;
+      transition: width 0.3s ease-out;
+    }
+
+    /* Экраны меню */
+    .screen {
+      position: absolute;
+      inset: 0;
+      background: rgba(11, 16, 32, 0.85);
+      backdrop-filter: blur(10px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 10;
+      transition: opacity 0.4s;
+      pointer-events: auto;
+    }
+    .screen.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    h1 {
+      font-size: 40px;
+      color: transparent;
+      background: linear-gradient(135deg, #a8ff78 0%, #78ffd6 100%);
+      -webkit-background-clip: text;
+      margin: 0 0 10px 0;
+      text-transform: uppercase;
+      letter-spacing: 2px;
+      filter: drop-shadow(0 0 20px rgba(0, 255, 170, 0.4));
+      text-align: center;
+    }
+    
+    p { color: #a8b0c7; text-align: center; max-width: 400px; line-height: 1.5; }
+
+    .btn {
+      margin-top: 30px;
+      padding: 15px 40px;
+      background: linear-gradient(90deg, #00ffaa, #00ccff);
+      border: none;
+      border-radius: 50px;
+      color: #04161a;
+      font-size: 18px;
+      font-weight: 800;
+      text-transform: uppercase;
+      cursor: pointer;
+      box-shadow: 0 10px 30px rgba(0, 255, 170, 0.4);
+      transition: transform 0.1s, box-shadow 0.1s;
+      font-family: 'Exo 2', sans-serif;
+    }
+    .btn:active { transform: scale(0.95); box-shadow: 0 5px 15px rgba(0, 255, 170, 0.2); }
+
+    .tutorial {
+      margin-top: 20px;
+      font-size: 12px;
+      color: rgba(255,255,255,0.4);
+      display: flex; gap: 20px;
+    }
+    .key {
+      display: inline-block;
+      border: 1px solid rgba(255,255,255,0.2);
+      padding: 4px 8px; border-radius: 6px;
+      color: #fff;
+    }
+
+  </style>
+</head>
+<body>
+
+  <canvas id="gameCanvas"></canvas>
+
+  <div id="ui">
+    <div class="hud-top">
+      <div class="score-box" id="scoreEl">0000</div>
+      <div>
+        <div style="font-size:10px; color:#aaa; margin-bottom:4px; text-align:right;">ЭКО-БАЛАНС</div>
+        <div class="eco-bar-wrap"><div class="eco-bar" id="ecoBar"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="screen" id="startScreen">
+    <h1>Зеленый Путь</h1>
+    <p>Планета загрязнена. Беги, собирай энергию и очищай воздух, чтобы вернуть природе жизнь.</p>
+    <button class="btn" onclick="game.start()">Начать миссию</button>
+    <div class="tutorial">
+      <span><span class="key">Пробел</span> или <span class="key">Тап</span> прыжок</span>
+      <span><span class="key">2x</span> двойной прыжок</span>
+    </div>
+  </div>
+
+  <div class="screen hidden" id="gameOverScreen">
+    <h1 style="color:#ff6b6b; background:none; -webkit-text-fill-color: #ff6b6b;">Столкновение</h1>
+    <p>Дистанция: <b id="finalScore" style="color:#fff">0</b> м</p>
+    <p>Экология восстановлена на <b id="finalEco" style="color:#00ffaa">0%</b></p>
+    <button class="btn" onclick="game.start()">Попробовать снова</button>
+  </div>
+
+<script>
+/**
+ * AUDIO ENGINE (Синтезатор звуков, чтобы не грузить файлы)
+ */
+const AudioEngine = {
+  ctx: null,
+  init() {
+    window.AudioContext = window.AudioContext || window.webkitAudioContext;
+    this.ctx = new AudioContext();
+  },
+  playTone(freq, type, duration, vol=0.1) {
+    if (!this.ctx) return;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+    gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + duration);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start();
+    osc.stop(this.ctx.currentTime + duration);
+  },
+  jump() { this.playTone(400, 'sine', 0.3); },
+  doubleJump() { this.playTone(600, 'sine', 0.3); },
+  collect() { 
+    if(!this.ctx) return;
+    // Красивый "дзынь"
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(880, now);
+    osc.frequency.exponentialRampToValueAtTime(1760, now + 0.1);
+    gain.gain.setValueAtTime(0.1, now);
+    gain.gain.linearRampToValueAtTime(0, now + 0.5);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(); osc.stop(now + 0.5);
+  },
+  crash() { this.playTone(100, 'sawtooth', 0.5, 0.2); }
+};
+
+/**
+ * GAME ENGINE
+ */
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d', { alpha: false }); // Optimisation
+
+// Адаптация под Retina/HighDPI
+let W, H, DPR;
+function resize() {
+  DPR = window.devicePixelRatio || 1;
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = W * DPR;
+  canvas.height = H * DPR;
+  ctx.scale(DPR, DPR);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// Вспомогательные функции рисования
+function drawCircle(x, y, r, color, glowColor=null, glowBlur=0) {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  if(glowColor) {
+    ctx.shadowBlur = glowBlur;
+    ctx.shadowColor = glowColor;
+  }
+  ctx.fill();
+  ctx.shadowBlur = 0;
+}
+
+function random(min, max) { return Math.random() * (max - min) + min; }
+
+// --- КЛАССЫ ИГРЫ ---
+
+class Particle {
+  constructor(x, y, type) {
+    this.x = x; 
+    this.y = y;
+    this.life = 1.0;
+    this.type = type; // 'dust', 'spark', 'trail'
+    this.vx = (Math.random() - 0.5) * 5;
+    this.vy = (Math.random() - 0.5) * 5;
+    
+    if(type === 'trail') {
+      this.vx = -game.speed; // След остается позади
+      this.vy = (Math.random() - 0.5);
+      this.life = 0.5;
+    }
+  }
+  update() {
+    this.x += this.vx;
+    this.y += this.vy;
+    this.life -= 0.02;
+  }
+  draw() {
+    ctx.globalAlpha = Math.max(0, this.life);
+    if(this.type === 'spark') {
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(this.x, this.y, 3, 3);
+    } else if (this.type === 'trail') {
+      ctx.fillStyle = '#00ffaa';
+      ctx.fillRect(this.x, this.y, 4 * this.life, 4 * this.life);
+    } else {
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(this.x, this.y, 2, 0, Math.PI*2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+
+class Player {
+  constructor() {
+    this.r = 20;
+    this.x = W * 0.15;
+    this.y = H - 150;
+    this.vy = 0;
+    this.gravity = 0.6;
+    this.jumpForce = -11; // Сила прыжка
+    this.groundY = H - 100;
+    this.jumps = 0;
+    this.angle = 0;
+  }
+  update() {
+    // Физика
+    this.vy += this.gravity;
+    this.y += this.vy;
+    
+    // Земля
+    if(this.y > this.groundY - this.r) {
+      this.y = this.groundY - this.r;
+      this.vy = 0;
+      this.jumps = 0;
+    }
+
+    // Вращение (визуально)
+    this.angle += 0.15;
+    
+    // Частицы следа
+    if(game.frame % 3 === 0) {
+      game.particles.push(new Particle(this.x - 10, this.y + 15, 'trail'));
+    }
+  }
+  jump() {
+    if(this.jumps < 2) {
+      this.vy = this.jumpForce;
+      this.jumps++;
+      // Эффекты
+      for(let i=0; i<5; i++) game.particles.push(new Particle(this.x, this.y+20, 'dust'));
+      if(this.jumps===1) AudioEngine.jump();
+      else AudioEngine.doubleJump();
+    }
+  }
+  draw() {
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    // Свечение игрока
+    ctx.shadowBlur = 20;
+    ctx.shadowColor = '#00ffaa';
+    
+    // Тело (футуристичное колесо)
+    ctx.rotate(this.angle);
+    ctx.beginPath();
+    ctx.arc(0, 0, this.r, 0, Math.PI*2);
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    
+    // Внутренности
+    ctx.fillStyle = '#0b1020';
+    ctx.fill();
+    ctx.fillStyle = '#00ffaa';
+    ctx.beginPath(); ctx.arc(0, 0, 8, 0, Math.PI*2); ctx.fill();
+    
+    // Спицы
+    ctx.strokeStyle = '#00ffaa';
+    ctx.beginPath(); ctx.moveTo(0,-this.r); ctx.lineTo(0,this.r); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-this.r,0); ctx.lineTo(this.r,0); ctx.stroke();
+
+    ctx.restore();
+  }
+}
+
+class Obstacle {
+  constructor(isGood) {
+    this.isGood = isGood; // true = монетка/энергия, false = препятствие
+    this.w = isGood ? 20 : 40;
+    this.h = isGood ? 20 : 60; // Высокие препятствия
+    this.x = W + 100;
+    this.y = isGood ? (Math.random() > 0.5 ? H - 250 : H - 140) : H - 100 - this.h;
+    this.markedForDeletion = false;
+    
+    // Анимация плавания для монеток
+    this.floatOffset = Math.random() * Math.PI * 2;
+  }
+  update() {
+    this.x -= game.speed;
+    if(this.x < -100) this.markedForDeletion = true;
+    
+    if(this.isGood) {
+      this.floatOffset += 0.1;
+      this.visualY = this.y + Math.sin(this.floatOffset) * 10;
+    } else {
+      this.visualY = this.y;
+    }
+  }
+  draw() {
+    if(this.isGood) {
+      // Энергия (Сфера)
+      drawCircle(this.x + 10, this.visualY + 10, 12, '#00ccff', '#00ccff', 15);
+      ctx.fillStyle = '#fff';
+      ctx.font = '16px serif';
+      ctx.fillText('⚡', this.x+3, this.visualY+15);
+    } else {
+      // Препятствие (Токсичная бочка или камень)
+      ctx.shadowBlur = 0;
+      // Корпус
+      ctx.fillStyle = '#444';
+      ctx.fillRect(this.x, this.visualY, this.w, this.h);
+      // Знак опасности
+      ctx.fillStyle = '#ffcc00';
+      ctx.fillRect(this.x + 5, this.visualY + 10, this.w - 10, 10);
+      ctx.fillStyle = '#ff4444'; // Токсичная жижа сверху
+      ctx.fillRect(this.x + 2, this.visualY - 5, this.w - 4, 5);
+      // Свечение токсичности
+      ctx.shadowBlur = 10;
+      ctx.shadowColor = '#ff4444';
+    }
+  }
+}
+
+class Background {
+  constructor() {
+    this.mountains = [];
+    this.trees = [];
+    // Генерируем горы
+    for(let i=0; i<W+200; i+=2) {
+      this.mountains.push(Math.sin(i * 0.01) * 100 + Math.sin(i * 0.03) * 50);
+    }
+  }
+  
+  draw(speed, ecoLevel) {
+    // 1. Небо (Градиент меняется от уровня экологии)
+    // Грязное: #333 -> #111. Чистое: #1a2a6c -> #b21f1f -> #fdbb2d (Sunset)
+    const ratio = Math.min(1, ecoLevel / 100);
+    
+    // Интерполяция цвета неба (упрощенная)
+    let g = ctx.createLinearGradient(0, 0, 0, H);
+    if (ratio < 0.5) {
+        g.addColorStop(0, `rgb(${30}, ${30+ratio*50}, ${40+ratio*100})`);
+        g.addColorStop(1, '#0b1020');
+    } else {
+        // Красивый закат
+        g.addColorStop(0, '#0f2027');
+        g.addColorStop(0.5, '#203a43');
+        g.addColorStop(1, '#2c5364');
+    }
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,W,H);
+
+    // 2. Солнце / Луна
+    ctx.save();
+    ctx.translate(W * 0.8, H * 0.2);
+    drawCircle(0, 0, 40 + ratio*20, '#fff', '#fff', 40 + ratio*40);
+    ctx.restore();
+
+    // 3. Горы (Параллакс)
+    ctx.fillStyle = `rgba(10, 15, 25, ${0.8 - ratio*0.2})`; // Горы светлеют
+    ctx.beginPath();
+    ctx.moveTo(0, H);
+    const offset = (game.distance * 0.2) % 2000; // Цикличность
+    for(let x=0; x<=W; x+=10) {
+      // Простая процедурная генерация на лету
+      let h = Math.sin((x + offset)*0.005) * 100 + 200;
+      ctx.lineTo(x, H - h);
+    }
+    ctx.lineTo(W, H);
+    ctx.fill();
+
+    // 4. Деревья (Дальний план)
+    // Рисуем их как силуэты, если экология плохая. Зелеными - если хорошая.
+    const treeColor = ratio > 0.6 ? '#0f4d38' : '#080c14';
+    ctx.fillStyle = treeColor;
+    const treeOffset = (game.distance * 0.5) % 800;
+    for(let x=-100; x<W+100; x+=150) {
+       let bx = x - treeOffset;
+       if(bx < -100) bx += W+200; // Перенос
+       // Рисуем треугольную ёлку
+       ctx.beginPath();
+       ctx.moveTo(bx, H-100);
+       ctx.lineTo(bx+30, H-250);
+       ctx.lineTo(bx+60, H-100);
+       ctx.fill();
+    }
+    
+    // 5. Земля (Сетка в стиле TRON или Трава)
+    const groundColor = ratio > 0.5 ? '#1a2e22' : '#0e121b';
+    ctx.fillStyle = groundColor;
+    ctx.fillRect(0, H-100, W, 100);
+    
+    // Линия горизонта неон
+    ctx.strokeStyle = ratio > 0.5 ? '#00ffaa' : '#555';
+    ctx.lineWidth = 2;
+    ctx.shadowBlur = 10;
+    ctx.shadowColor = ctx.strokeStyle;
+    ctx.beginPath(); ctx.moveTo(0, H-100); ctx.lineTo(W, H-100); ctx.stroke();
+    ctx.shadowBlur = 0;
+  }
+}
+
+// --- ОСНОВНОЙ ОБЪЕКТ ИГРЫ ---
+
+const game = {
+  active: false,
+  frame: 0,
+  speed: 0,
+  distance: 0,
+  score: 0,
+  eco: 0, // 0 to 100
+  
+  player: null,
+  obstacles: [],
+  particles: [],
+  bg: null,
+  
+  spawnTimer: 0,
+
+  init() {
+    AudioEngine.init();
+    this.player = new Player();
+    this.bg = new Background();
+    
+    // Input
+    const action = () => { if(this.active) this.player.jump(); };
+    window.addEventListener('keydown', (e) => {
+      if(e.code === 'Space' || e.code === 'ArrowUp') action();
+    });
+    window.addEventListener('pointerdown', action);
+    
+    this.loop = this.loop.bind(this);
+    requestAnimationFrame(this.loop);
+  },
+
+  start() {
+    this.active = true;
+    this.speed = 6;
+    this.distance = 0;
+    this.score = 0;
+    this.eco = 10;
+    this.obstacles = [];
+    this.particles = [];
+    this.player = new Player(); // Reset player
+    
+    document.getElementById('startScreen').classList.add('hidden');
+    document.getElementById('gameOverScreen').classList.add('hidden');
+    AudioEngine.init(); // Init audio context on interaction
+  },
+
+  gameOver() {
+    this.active = false;
+    AudioEngine.crash();
+    document.getElementById('finalScore').innerText = Math.floor(this.distance);
+    document.getElementById('finalEco').innerText = Math.floor(this.eco) + '%';
+    document.getElementById('gameOverScreen').classList.remove('hidden');
+  },
+
+  spawnObstacle() {
+    this.spawnTimer--;
+    if(this.spawnTimer <= 0) {
+      // Решаем, что спавнить: препятствие или монетку
+      // С шансом 30% монетка, 70% препятствие
+      if(Math.random() < 0.4) {
+        // Спавним группу монеток
+        this.obstacles.push(new Obstacle(true));
+        if(Math.random() > 0.5) setTimeout(()=>this.obstacles.push(new Obstacle(true)), 300);
+      } else {
+        this.obstacles.push(new Obstacle(false));
+      }
+      this.spawnTimer = random(60, 120); // Рандомная задержка
+    }
+  },
+
+  updateUI() {
+    document.getElementById('scoreEl').innerText = Math.floor(this.distance).toString().padStart(4, '0');
+    document.getElementById('ecoBar').style.width = this.eco + '%';
+  },
+
+  loop() {
+    requestAnimationFrame(this.loop);
+    
+    // Очистка
+    ctx.clearRect(0, 0, W, H);
+    
+    // Рисуем фон (всегда, даже в паузе)
+    if(this.bg) this.bg.draw(this.speed, this.eco);
+
+    if(!this.active) return; // Пауза логики, если игра не идет
+
+    this.frame++;
+    this.distance += this.speed * 0.1;
+    this.speed += 0.001; // Плавное ускорение
+    
+    // Обновляем игрока
+    this.player.update();
+    this.player.draw();
+
+    // Препятствия
+    this.spawnObstacle();
+    this.obstacles.forEach((obs, index) => {
+      obs.update();
+      obs.draw();
+      
+      // Коллизии (простая AABB + дистанция)
+      // Для монеток дистанция больше, чтобы легче собирать
+      const dx = this.player.x - (obs.x + obs.w/2);
+      const dy = this.player.y - (obs.visualY + obs.h/2);
+      const dist = Math.hypot(dx, dy);
+      
+      if(obs.isGood) {
+        if(dist < 40) { // Сбор
+          obs.markedForDeletion = true;
+          this.eco = Math.min(100, this.eco + 5);
+          AudioEngine.collect();
+          // Взрыв частиц
+          for(let i=0; i<8; i++) 
+            this.particles.push(new Particle(obs.x, obs.visualY, 'spark'));
+        }
+      } else {
+        // Столкновение с врагом (чуть строже хитбокс)
+        if (
+            this.player.x + this.player.r > obs.x &&
+            this.player.x - this.player.r < obs.x + obs.w &&
+            this.player.y + this.player.r > obs.visualY &&
+            this.player.y - this.player.r < obs.visualY + obs.h
+        ) {
+           this.gameOver();
+        }
+      }
+    });
+    
+    // Удаляем старые препятствия
+    this.obstacles = this.obstacles.filter(o => !o.markedForDeletion);
+
+    // Частицы
+    this.particles.forEach((p, i) => {
+      p.update();
+      p.draw();
+      if(p.life <= 0) this.particles.splice(i, 1);
+    });
+
+    this.updateUI();
+  }
+};
+
+// Start
+game.init();
+
+</script>
+</body>
+</html>
